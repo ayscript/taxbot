@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Menu, Plus, Send, MessageSquare, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import ReactMarkdown from "react-markdown";
 
 type MessagePart = {
   type: "text";
@@ -13,7 +14,7 @@ type MessagePart = {
 
 type Message = {
   role: "user" | "assistant";
-  parts: MessagePart[];
+  content: string;
 };
 
 export default function ChatInterface() {
@@ -25,23 +26,87 @@ export default function ChatInterface() {
   const [status, setStatus] = useState("");
 
   useEffect(() => {
+    setStatus("ready");
     async function fetchChat() {
       try {
         const res = await fetch("http://localhost:8000/sessions");
         const data = await res.json();
-        
-        setChats(prev => [...prev, data.sessions])
-        console.log(data)
+
+        setChats((prev) => [...prev, ...data.sessions]);
+        console.log(data);
       } catch (error) {
-        console.error(error)
+        console.error(error);
       }
     }
 
-    fetchChat()
+    fetchChat();
   }, []);
 
-  function sendMessage(text: string) {
-    console.log("Hello Human" + text);
+  useEffect(() => {
+    async function getChatHistory() {
+      if (currentChatId != "1") {
+        const payload = { session_id: currentChatId };
+        try {
+          const res = await fetch(
+            "http://localhost:8000/conversation_history",
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(payload),
+            }
+          );
+
+          const data = await res.json();
+          setMessages(data.history);
+          console.log(data.history);
+        } catch (error) {
+          console.log(error);
+        }
+      }
+    }
+
+    getChatHistory();
+  }, [currentChatId]);
+
+  async function sendMessage(text: string) {
+    setStatus("streaming");
+    setMessages((prev) => {
+      return [
+        ...prev,
+        {
+          role: "user",
+          content: text,
+        },
+      ];
+    });
+    const payload = {
+      user_input: text,
+      session_id:
+        currentChatId === "1" ? "session_" + Date.now() : currentChatId,
+    };
+    try {
+      const res = await fetch("http://localhost:8000/invoke_agent", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+
+      setMessages((prev) => [
+        ...prev,
+        { role: "assistant", content: data.answer },
+      ]);
+      console.log(data);
+    } catch (error) {
+      console.log(error);
+    } finally {
+      setStatus("ready");
+    }
   }
 
   const currentChat = chats.find((chat) => chat === currentChatId);
@@ -91,7 +156,7 @@ export default function ChatInterface() {
   };
 
   const handleNewChat = () => {
-    const newChat = "New Chat"
+    const newChat = "New Chat";
     setChats([newChat, ...chats]);
     setCurrentChatId(newChat);
     // Note: In a full implementation, you'd reset the useChat state here
@@ -131,9 +196,9 @@ export default function ChatInterface() {
             </div>
 
             <ScrollArea className="flex-1 px-2 py-2">
-              {chats.map((chat) => (
+              {chats.map((chat, index) => (
                 <div
-                  key={chat}
+                  key={index}
                   className={cn(
                     "group flex items-center gap-2 rounded-lg px-3 py-2 mb-1 cursor-pointer transition-colors",
                     currentChatId === chat
@@ -166,7 +231,7 @@ export default function ChatInterface() {
       {/* Main Chat Area */}
       <div className="flex-1 flex flex-col">
         {/* Header */}
-        <header className="flex items-center gap-3 px-4 py-3 border-b border-border">
+        <header className="flex items-center gap-3 px-4 py-3 border-b border-border sticky top-0 z-50 bg-background">
           <Button
             variant="ghost"
             size="icon"
@@ -181,7 +246,7 @@ export default function ChatInterface() {
         </header>
 
         {/* Messages */}
-        <ScrollArea className="flex-1 px-4">
+        <ScrollArea className="flex-1 px-4 overflow-auto">
           <div className="max-w-3xl mx-auto py-8 space-y-6">
             {messages && messages.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full min-h-100 text-center">
@@ -194,33 +259,38 @@ export default function ChatInterface() {
                 </p>
               </div>
             ) : (
-              messages.map((message, index) => (
-                <div
-                  key={index}
-                  className={cn(
-                    "flex gap-4 p-4 rounded-lg",
-                    message.role === "user"
-                      ? "bg-card ml-auto max-w-[80%]"
-                      : "bg-secondary"
-                  )}
-                >
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="font-semibold text-sm text-foreground">
-                        {message.role === "user" ? "You" : "AI Assistant"}
-                      </span>
-                    </div>
-                    <div className="text-foreground leading-relaxed whitespace-pre-wrap">
-                      {message.parts.map((part, index) => {
+              messages
+                .filter((message) => message.content)
+                .map((message, index) => (
+                  <div
+                    key={index}
+                    className={cn(
+                      "flex gap-4 p-4 rounded-lg",
+                      message.role === "user"
+                        ? "bg-card ml-auto max-w-[80%]"
+                        : "bg-secondary"
+                    )}
+                  >
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="font-semibold text-sm text-foreground">
+                          {message.role === "user" ? "You" : "AI Assistant"}
+                        </span>
+                      </div>
+                      <div className="text-foreground leading-relaxed whitespace-pre-wrap">
+                        <span key={index}>
+                          <ReactMarkdown>{message.content}</ReactMarkdown>
+                        </span>
+                        {/* {message.parts.map((part, index) => {
                         if (part.type === "text") {
-                          return <span key={index}>{part.text}</span>;
+                          return 
                         }
                         return null;
-                      })}
+                      })} */}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))
+                ))
             )}
             {status === "streaming" && (
               <div className="flex gap-4 p-4 rounded-lg bg-secondary">
